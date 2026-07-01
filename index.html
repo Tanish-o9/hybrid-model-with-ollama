@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>RAG · Groq + Ollama</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Syne:wght@700;800&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0a0a0f;--surface:#12121a;--card:#1a1a26;--border:#2a2a3d;
+  --accent:#7c3aed;--accent2:#06b6d4;--groq:#f59e0b;--oli:#22c55e;
+  --text:#e2e8f0;--muted:#64748b;--err:#f87171;
+  --font-display:'Syne',sans-serif;--font-mono:'JetBrains Mono',monospace;
+}
+body{background:var(--bg);color:var(--text);font-family:var(--font-mono);min-height:100vh;
+  background-image:radial-gradient(ellipse at 20% 0%,#1e0a3c 0%,transparent 60%),
+                   radial-gradient(ellipse at 80% 100%,#0a1f2e 0%,transparent 60%)}
+
+header{padding:24px 32px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:16px;
+  background:rgba(10,10,15,.8);backdrop-filter:blur(12px);position:sticky;top:0;z-index:100}
+header h1{font-family:var(--font-display);font-size:1.5rem;font-weight:800;letter-spacing:-.02em;
+  background:linear-gradient(135deg,#a78bfa,#06b6d4);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+#status-dot{width:10px;height:10px;border-radius:50%;background:var(--muted);margin-left:auto;flex-shrink:0;
+  transition:background .3s}
+#status-dot.online{background:var(--oli);box-shadow:0 0 8px var(--oli)}
+#status-label{font-size:.7rem;color:var(--muted)}
+
+.layout{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 65px)}
+
+/* ── Sidebar ── */
+aside{border-right:1px solid var(--border);padding:24px;display:flex;flex-direction:column;gap:20px;
+  background:rgba(18,18,26,.6)}
+.section-label{font-size:.65rem;color:var(--muted);text-transform:uppercase;letter-spacing:.1em;margin-bottom:8px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+
+.mode-toggle{display:flex;border-radius:8px;overflow:hidden;border:1px solid var(--border)}
+.mode-toggle button{flex:1;padding:8px;font-family:var(--font-mono);font-size:.75rem;border:none;
+  cursor:pointer;transition:all .2s;background:transparent;color:var(--muted)}
+.mode-toggle button.active-groq{background:var(--groq);color:#000;font-weight:600}
+.mode-toggle button.active-oli{background:var(--oli);color:#000;font-weight:600}
+
+label{font-size:.7rem;color:var(--muted);display:block;margin-bottom:4px}
+input,select{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:6px;
+  color:var(--text);font-family:var(--font-mono);font-size:.75rem;padding:8px 10px;
+  transition:border-color .2s;outline:none}
+input:focus,select:focus{border-color:var(--accent)}
+input[type=password]{letter-spacing:.1em}
+
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;text-align:center}
+.stat-n{font-family:var(--font-display);font-size:1.4rem;font-weight:800;color:var(--accent2)}
+.stat-l{font-size:.6rem;color:var(--muted);margin-top:2px}
+
+/* ── Upload zone ── */
+#drop-zone{border:2px dashed var(--border);border-radius:12px;padding:24px;text-align:center;
+  cursor:pointer;transition:all .25s;position:relative}
+#drop-zone:hover,#drop-zone.drag{border-color:var(--accent);background:rgba(124,58,237,.06)}
+#drop-zone p{font-size:.75rem;color:var(--muted)}
+#drop-zone strong{color:var(--accent);font-size:.8rem;display:block;margin-bottom:6px}
+#file-input{position:absolute;inset:0;opacity:0;cursor:pointer}
+
+.btn{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border:none;border-radius:8px;
+  font-family:var(--font-mono);font-size:.75rem;font-weight:600;cursor:pointer;transition:all .2s;
+  letter-spacing:.03em}
+.btn-primary{background:linear-gradient(135deg,var(--accent),#a855f7);color:#fff;width:100%;justify-content:center}
+.btn-primary:hover{opacity:.9;transform:translateY(-1px)}
+.btn-danger{background:rgba(248,113,113,.1);color:var(--err);border:1px solid rgba(248,113,113,.3)}
+.btn-danger:hover{background:rgba(248,113,113,.2)}
+.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+
+/* ── Main chat area ── */
+main{display:flex;flex-direction:column;height:calc(100vh - 65px)}
+#chat{flex:1;overflow-y:auto;padding:24px;display:flex;flex-direction:column;gap:16px}
+#chat::-webkit-scrollbar{width:4px}
+#chat::-webkit-scrollbar-track{background:transparent}
+#chat::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+
+.msg{max-width:80%;border-radius:12px;padding:14px 18px;font-size:.8rem;line-height:1.6;animation:fadeUp .25s ease}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.msg-user{background:linear-gradient(135deg,var(--accent),#a855f7);color:#fff;align-self:flex-end;
+  border-bottom-right-radius:4px}
+.msg-bot{background:var(--card);border:1px solid var(--border);align-self:flex-start;
+  border-bottom-left-radius:4px}
+.msg-bot .sources{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);
+  font-size:.65rem;color:var(--muted)}
+.msg-bot .meta{font-size:.6rem;color:var(--muted);margin-top:6px}
+.badge{display:inline-block;padding:2px 7px;border-radius:4px;font-size:.6rem;margin-right:4px}
+.badge-groq{background:rgba(245,158,11,.15);color:var(--groq);border:1px solid rgba(245,158,11,.3)}
+.badge-oli{background:rgba(34,197,94,.15);color:var(--oli);border:1px solid rgba(34,197,94,.3)}
+
+.msg-error{background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.3);color:var(--err);
+  align-self:flex-start;border-radius:12px;padding:12px 16px;font-size:.78rem;max-width:80%}
+
+.thinking{display:flex;gap:5px;align-items:center;padding:16px;align-self:flex-start}
+.thinking span{width:7px;height:7px;background:var(--muted);border-radius:50%;animation:bounce 1.2s infinite}
+.thinking span:nth-child(2){animation-delay:.2s}
+.thinking span:nth-child(3){animation-delay:.4s}
+@keyframes bounce{0%,80%,100%{transform:scale(.8);opacity:.5}40%{transform:scale(1.2);opacity:1}}
+
+.empty-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:12px;color:var(--muted);text-align:center}
+.empty-state h2{font-family:var(--font-display);font-size:1.8rem;font-weight:800;
+  background:linear-gradient(135deg,#a78bfa40,#06b6d440);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.empty-state p{font-size:.75rem;max-width:300px;line-height:1.6}
+
+/* ── Input bar ── */
+.input-bar{border-top:1px solid var(--border);padding:16px 24px;display:flex;gap:10px;
+  background:rgba(10,10,15,.8);backdrop-filter:blur(12px)}
+#question{flex:1;background:var(--card);border:1px solid var(--border);border-radius:10px;
+  color:var(--text);font-family:var(--font-mono);font-size:.8rem;padding:12px 16px;
+  outline:none;resize:none;height:48px;transition:border-color .2s;line-height:1.5}
+#question:focus{border-color:var(--accent)}
+#send-btn{background:linear-gradient(135deg,var(--accent),#a855f7);border:none;border-radius:10px;
+  color:#fff;cursor:pointer;padding:0 20px;font-family:var(--font-mono);font-size:.8rem;
+  font-weight:600;transition:all .2s;white-space:nowrap}
+#send-btn:hover{opacity:.9;transform:translateY(-1px)}
+#send-btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+
+.upload-progress{font-size:.7rem;color:var(--accent2);text-align:center;padding:4px 0}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚡ RAG Assistant</h1>
+  <span id="status-label">checking...</span>
+  <div id="status-dot"></div>
+</header>
+
+<div class="layout">
+<!-- ═══ Sidebar ═══ -->
+<aside>
+
+  <div>
+    <div class="section-label">Mode</div>
+    <div class="mode-toggle">
+      <button id="btn-oli" class="active-oli" onclick="setMode('ollama')">🦙 Ollama (Offline)</button>
+      <button id="btn-groq" onclick="setMode('groq')">⚡ Groq (Online)</button>
+    </div>
+  </div>
+
+  <div class="card" id="groq-panel" style="display:none">
+    <div class="section-label">Groq Settings</div>
+    <div style="margin-bottom:10px">
+      <label>API Key</label>
+      <input type="password" id="groq-key" placeholder="gsk_..."/>
+    </div>
+    <div>
+      <label>Model</label>
+      <select id="groq-model">
+        <option value="llama3-70b-8192">llama3-70b-8192</option>
+        <option value="llama3-8b-8192">llama3-8b-8192</option>
+        <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
+        <option value="gemma2-9b-it">gemma2-9b-it</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="card" id="ollama-panel">
+    <div class="section-label">Ollama Settings</div>
+    <div style="margin-bottom:10px">
+      <label>Ollama URL</label>
+      <input type="text" id="ollama-url" value="http://localhost:11434"/>
+    </div>
+    <div style="margin-bottom:10px">
+      <label>LLM Model</label>
+      <input type="text" id="ollama-model" value="llama3"/>
+    </div>
+    <div>
+      <label>Embedding Model</label>
+      <input type="text" id="embed-model" value="nomic-embed-text"/>
+    </div>
+  </div>
+
+  <div>
+    <div class="section-label">Stats</div>
+    <div class="stats">
+      <div class="stat"><div class="stat-n" id="chunk-count">0</div><div class="stat-l">Chunks</div></div>
+      <div class="stat"><div class="stat-n" id="model-count">—</div><div class="stat-l">Models</div></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="section-label">Upload Document</div>
+    <div id="drop-zone">
+      <input type="file" id="file-input" accept=".txt,.md,.pdf" onchange="handleFile(this.files[0])"/>
+      <strong>Drop file here</strong>
+      <p>.txt · .md · .pdf</p>
+    </div>
+    <div class="upload-progress" id="upload-status"></div>
+    <button class="btn btn-primary" style="margin-top:8px" onclick="uploadFile()">Upload & Index</button>
+  </div>
+
+  <button class="btn btn-danger" onclick="clearStore()">🗑 Clear Vector Store</button>
+
+</aside>
+
+<!-- ═══ Main ═══ -->
+<main>
+  <div id="chat">
+    <div class="empty-state" id="empty">
+      <h2>Ask your docs</h2>
+      <p>Upload documents on the left, then ask anything — powered by Ollama offline or Groq online.</p>
+    </div>
+  </div>
+  <div class="input-bar">
+    <textarea id="question" placeholder="Ask a question about your documents..." rows="1"
+      onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendQuery()}"></textarea>
+    <button id="send-btn" onclick="sendQuery()">Send ↵</button>
+  </div>
+</main>
+</div>
+
+<script>
+let mode = 'ollama';
+let selectedFile = null;
+
+// ── Mode toggle ────────────────────────────────────────────────
+function setMode(m){
+  mode = m;
+  document.getElementById('btn-oli').className = m==='ollama'?'active-oli':'';
+  document.getElementById('btn-groq').className = m==='groq'?'active-groq':'';
+  document.getElementById('groq-panel').style.display  = m==='groq'  ?'block':'none';
+  document.getElementById('ollama-panel').style.display = m==='ollama'?'block':'none';
+}
+
+// ── Status check ───────────────────────────────────────────────
+async function checkStatus(){
+  const url = document.getElementById('ollama-url').value;
+  try{
+    const r = await fetch(`/api/status?ollama_url=${encodeURIComponent(url)}`);
+    const d = await r.json();
+    const dot = document.getElementById('status-dot');
+    const lbl = document.getElementById('status-label');
+    dot.className = d.ollama_online ? 'online' : '';
+    lbl.textContent = d.ollama_online ? 'Ollama online' : 'Ollama offline';
+    document.getElementById('chunk-count').textContent = d.chunks_indexed;
+    document.getElementById('model-count').textContent = d.ollama_models.length || '—';
+  }catch(e){ console.warn(e); }
+}
+checkStatus();
+setInterval(checkStatus, 8000);
+
+// ── File handling ──────────────────────────────────────────────
+const dropZone = document.getElementById('drop-zone');
+dropZone.addEventListener('dragover', e=>{ e.preventDefault(); dropZone.classList.add('drag'); });
+dropZone.addEventListener('dragleave', ()=> dropZone.classList.remove('drag'));
+dropZone.addEventListener('drop', e=>{ e.preventDefault(); dropZone.classList.remove('drag'); handleFile(e.dataTransfer.files[0]); });
+
+function handleFile(f){
+  if(!f) return;
+  selectedFile = f;
+  dropZone.querySelector('strong').textContent = f.name;
+  dropZone.querySelector('p').textContent = (f.size/1024).toFixed(1)+' KB';
+}
+
+async function uploadFile(){
+  if(!selectedFile){ alert('Select a file first'); return; }
+  const status = document.getElementById('upload-status');
+  status.textContent = '⏳ Embedding chunks…';
+  const fd = new FormData();
+  fd.append('file', selectedFile);
+  fd.append('ollama_url', document.getElementById('ollama-url').value);
+  fd.append('embed_model', document.getElementById('embed-model').value);
+  try{
+    const r = await fetch('/api/upload',{method:'POST',body:fd});
+    const d = await r.json();
+    status.textContent = d.error ? '❌ '+d.error : '✅ '+d.message;
+    checkStatus();
+  }catch(e){ status.textContent = '❌ Upload failed'; }
+}
+
+// ── Chat ───────────────────────────────────────────────────────
+const chat = document.getElementById('chat');
+
+function addMsg(html, cls){
+  document.getElementById('empty')?.remove();
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  div.innerHTML = html;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+function addThinking(){
+  document.getElementById('empty')?.remove();
+  const div = document.createElement('div');
+  div.className = 'thinking';
+  div.id = 'thinking';
+  div.innerHTML = '<span></span><span></span><span></span>';
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+async function sendQuery(){
+  const q = document.getElementById('question').value.trim();
+  if(!q) return;
+  document.getElementById('question').value = '';
+  document.getElementById('send-btn').disabled = true;
+
+  addMsg(escHtml(q), 'msg-user');
+  addThinking();
+
+  const payload = {
+    question: q,
+    mode,
+    groq_api_key: document.getElementById('groq-key').value,
+    groq_model:   document.getElementById('groq-model').value,
+    ollama_url:   document.getElementById('ollama-url').value,
+    ollama_model: document.getElementById('ollama-model').value,
+    embed_model:  document.getElementById('embed-model').value,
+    top_k: 4,
+  };
+
+  try{
+    const r = await fetch('/api/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const d = await r.json();
+    document.getElementById('thinking')?.remove();
+
+    if(d.error){
+      const e = document.createElement('div');
+      e.className = 'msg-error';
+      e.textContent = '⚠ ' + d.error;
+      chat.appendChild(e);
+    } else {
+      const badge = d.mode==='groq'
+        ? `<span class="badge badge-groq">⚡ Groq</span>`
+        : `<span class="badge badge-oli">🦙 Ollama</span>`;
+      const srcs = d.sources?.length
+        ? `<div class="sources">📄 Sources: ${d.sources.map(escHtml).join(', ')}</div>` : '';
+      addMsg(`${badge}<div style="margin-top:8px">${escHtml(d.answer)}</div>${srcs}
+        <div class="meta">${d.retrieved_chunks} chunks retrieved</div>`, 'msg-bot');
+    }
+  }catch(e){
+    document.getElementById('thinking')?.remove();
+    const err = document.createElement('div');
+    err.className='msg-error'; err.textContent='❌ Network error: '+e.message;
+    chat.appendChild(err);
+  }
+  document.getElementById('send-btn').disabled = false;
+  chat.scrollTop = chat.scrollHeight;
+}
+
+async function clearStore(){
+  if(!confirm('Clear all indexed documents?')) return;
+  await fetch('/api/clear',{method:'POST'});
+  checkStatus();
+  document.getElementById('upload-status').textContent = '🗑 Store cleared';
+}
+
+function escHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>'); }
+</script>
+</body>
+</html>
